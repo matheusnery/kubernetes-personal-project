@@ -1,0 +1,96 @@
+# kind cluster configuration for DataPlatform
+# This creates a multi-node cluster suitable for our data engineering workloads
+
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: dataplatform
+
+# Cluster-wide settings
+networking:
+  # Disable default CNI to install our own (optional)
+  disableDefaultCNI: false
+  # Set pod and service subnet (optional)
+  podSubnet: "10.244.0.0/16"
+  serviceSubnet: "10.96.0.0/16"
+
+nodes:
+  # Control plane node
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "ingress-ready=true"
+    extraPortMappings:
+      # HTTP Ingress
+      - containerPort: 80
+        hostPort: 80
+        protocol: TCP
+      # HTTPS Ingress  
+      - containerPort: 443
+        hostPort: 443
+        protocol: TCP
+      # Kafka external access (we'll use this later)
+      - containerPort: 30092
+        hostPort: 9092
+        protocol: TCP
+      # MinIO Console (we'll use this later)
+      - containerPort: 30090
+        hostPort: 9090
+        protocol: TCP
+      # Superset (we'll use this later)
+      - containerPort: 30088
+        hostPort: 8088
+        protocol: TCP
+    extraMounts:
+      # Mount for persistent volumes (simulating local storage)
+      - hostPath: /tmp/kind-dataplatform
+        containerPath: /data
+        
+  # Worker node 1 - Will host data services (Kafka, MinIO)
+  - role: worker
+    labels:
+      node-type: data-services
+      workload: storage
+    extraMounts:
+      - hostPath: /tmp/kind-dataplatform-worker1
+        containerPath: /data
+        
+  # Worker node 2 - Will host compute services (Spark, Processing)  
+  - role: worker
+    labels:
+      node-type: compute-services
+      workload: processing
+    extraMounts:
+      - hostPath: /tmp/kind-dataplatform-worker2
+        containerPath: /data
+
+# Additional settings for our data platform needs
+kubeadmConfigPatches:
+  - |
+    kind: ClusterConfiguration
+    kubernetesVersion: v1.28.0
+    # Increase etcd storage for metadata-heavy workloads
+    etcd:
+      local:
+        dataDir: "/var/lib/etcd"
+    # API server config optimized for our workloads
+    apiServer:
+      extraArgs:
+        # Allow larger requests for Spark job submissions
+        max-requests-inflight: "400"
+        max-mutating-requests-inflight: "200"
+        # Extend timeouts for long-running operations
+        request-timeout: "300s"
+        
+  - |
+    kind: KubeletConfiguration
+    maxPods: 150
+    # Optimize for data workloads
+    systemReserved:
+      memory: "1Gi"
+      cpu: "500m"
+    # Garbage collection settings
+    imageGCHighThresholdPercent: 85
+    imageGCLowThresholdPercent: 80
